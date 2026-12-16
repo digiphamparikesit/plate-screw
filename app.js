@@ -1411,23 +1411,32 @@ async function renderKartuStokPanel() {
 }
 
 // ============================================================
-// 13. PANEL PENYESUAIAN STOK
+// 13. PANEL PENYESUAIAN STOK (REVISI Opsi B)
+// - Status & Vendor otomatis dari master_barang (read-only)
+// - No. Batch dipilih dari stok yang ada di gudang terpilih
+//   (atau "Batch baru" khusus penyesuaian Tambah)
+// Ganti seluruh fungsi renderPenyesuaianPanel lama di app.js
 // ============================================================
 async function renderPenyesuaianPanel() {
   try {
     const gudang = await selectView('gudang');
     const master = await selectView('master_barang', { eq: { aktif: true }, order: { column: 'nama_barang' } });
     const vendor = await selectView('vendor', { order: { column: 'nama' } });
-    
-    let optGudang = gudang.map(g => `<option value="${g.id}">${g.nama}</option>`).join('');
-    let optBarang = master.map(m => `<option value="${m.kode_barang}">${m.kode_barang} - ${m.nama_barang}</option>`).join('');
-    let optVendor = vendor.map(v => `<option value="${v.id}">${v.nama}</option>`).join('');
-
+    const stok = await selectView('v_stok_saat_ini');
     const riwayat = await selectView('v_kartu_stok', { eq: { jenis: 'penyesuaian' }, order: { column: 'created_at', ascending: false }, limit: 50 });
+
+    const masterByKode = Object.fromEntries(master.map(m => [m.kode_barang, m]));
+    const vendorById = Object.fromEntries(vendor.map(v => [v.id, v.nama]));
+    const labelStatus = s => (s === 'konsinyasi' ? 'Konsinyasi' : 'Milik RS');
+    const batchOf = s => (s.no_batch && String(s.no_batch).trim()) || '-';
+
+    const optGudang = gudang.map(g => `<option value="${g.id}">${escapeHtml(g.nama)}</option>`).join('');
+    const optBarang = master.map(m => `<option value="${escapeHtml(m.kode_barang)}">${escapeHtml(m.kode_barang)} - ${escapeHtml(m.nama_barang)}</option>`).join('');
 
     pageContent.innerHTML = `
       <div class="card">
         <h3>Catat Penyesuaian Stok</h3>
+        <div class="sub">Status, vendor, dan batch mengikuti data barang & stok yang ada.</div>
         <form id="form-penyesuaian">
           <div class="field-grid">
             <div class="field"><label>Tanggal *</label><input type="date" name="tanggal" id="pny-tgl" required></div>
@@ -1441,23 +1450,16 @@ async function renderPenyesuaianPanel() {
               </select>
             </div>
             <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
-            
+
+            <div class="field"><label>Status Kepemilikan (otomatis)</label><input type="text" id="pny-status" readonly style="background:#eee;" placeholder="-"></div>
+            <div class="field"><label>Vendor (otomatis)</label><input type="text" id="pny-vendor" readonly style="background:#eee;" placeholder="-"></div>
+
             <div class="field">
-              <label>Status Kepemilikan *</label>
-              <select name="status" id="pny-status" required>
-                <option value="milik_rs">Milik RS</option>
-                <option value="konsinyasi">Konsinyasi</option>
-              </select>
+              <label>No. Batch *</label>
+              <select id="pny-batch" required></select>
+              <input type="text" id="pny-batch-baru" placeholder="Ketik no. batch baru" style="display:none; margin-top:6px;">
             </div>
-            <div class="field">
-              <label>Vendor *</label>
-              <select name="vendor_id" id="pny-vendor" required>
-                <option value="">- Pilih Vendor -</option>
-                ${optVendor}
-              </select>
-            </div>
-            <div class="field"><label>No. Batch *</label><input type="text" name="no_batch" placeholder="-" required></div>
-            
+
             <div class="field full"><label>Alasan *</label><input type="text" name="alasan" required placeholder="Contoh: Barang rusak / Selisih opname"></div>
           </div>
           <button class="btn" type="submit" style="margin-top:16px;" id="btn-pny">Simpan Penyesuaian</button>
@@ -1468,14 +1470,15 @@ async function renderPenyesuaianPanel() {
       <div class="card">
         <h3>Riwayat Penyesuaian (50 Terakhir)</h3>
         <div class="table-wrap"><table>
-          <thead><tr><th>Tanggal</th><th>Barang</th><th>Gudang</th><th>Status/Vendor</th><th>Jenis</th><th class="num">Jumlah</th><th>Aksi</th></tr></thead><tbody>
-          ${riwayat.length === 0 ? '<tr><td colspan="7" class="empty">Belum ada riwayat penyesuaian.</td></tr>' : ''}
+          <thead><tr><th>Tanggal</th><th>Barang</th><th>Gudang</th><th>Batch</th><th>Status/Vendor</th><th>Jenis</th><th class="num">Jumlah</th><th>Aksi</th></tr></thead><tbody>
+          ${riwayat.length === 0 ? '<tr><td colspan="8" class="empty">Belum ada riwayat penyesuaian.</td></tr>' : ''}
           ${riwayat.map(r => {
             const isTambah = r.qty > 0;
             return `<tr>
               <td>${new Date(r.tanggal).toLocaleDateString('id-ID')}</td>
               <td>${escapeHtml(r.nama_barang)}</td>
-              <td>${r.dari_gudang || r.ke_gudang || '-'}</td>
+              <td>${escapeHtml(r.dari_gudang || r.ke_gudang || '-')}</td>
+              <td>${escapeHtml(r.no_batch || '-')}</td>
               <td>
                 ${r.status_kepemilikan === 'konsinyasi' ? '<span class="badge warn">Konsinyasi</span>' : 'Milik RS'}<br>
                 <small>${escapeHtml(r.vendor || '-')}</small>
@@ -1483,15 +1486,15 @@ async function renderPenyesuaianPanel() {
               <td style="color:${isTambah ? 'var(--success)' : 'var(--danger)'}; font-weight:600;">${isTambah ? 'Tambah' : 'Kurang'}</td>
               <td class="num">${angka(Math.abs(r.qty))}</td>
               <td>
-                <button class="btn secondary btn-edit-pny" 
-                  data-id="${r.id}" 
-                  data-tgl="${r.tanggal}" 
-                  data-jenis="${isTambah ? 'tambah' : 'kurang'}" 
-                  data-jml="${Math.abs(r.qty)}" 
-                  data-alasan="${r.alasan || ''}"
-                  data-status="${r.status_kepemilikan}"
+                <button class="btn secondary btn-edit-pny"
+                  data-id="${r.id}"
+                  data-tgl="${r.tanggal}"
+                  data-jenis="${isTambah ? 'tambah' : 'kurang'}"
+                  data-jml="${Math.abs(r.qty)}"
+                  data-alasan="${escapeHtml(r.alasan || '')}"
+                  data-status="${r.status_kepemilikan || 'milik_rs'}"
                   data-vendor="${r.vendor_id || ''}"
-                  data-batch="${r.no_batch || '-'}"
+                  data-batch="${escapeHtml(r.no_batch || '-')}"
                   style="padding:4px 10px;font-size:11px;margin-right:4px;">Edit</button>
                 <button class="btn secondary btn-hapus-pny" data-id="${r.id}" style="padding:4px 10px;font-size:11px;background:#fbeae8;color:var(--danger);">Hapus</button>
               </td>
@@ -1506,26 +1509,15 @@ async function renderPenyesuaianPanel() {
           <h3 style="margin-bottom:16px;">Edit Penyesuaian</h3>
           <form id="form-edit-pny">
             <input type="hidden" name="id">
+            <input type="hidden" name="status_val">
+            <input type="hidden" name="vendor_val">
             <div class="field-grid" style="grid-template-columns: 1fr 1fr;">
               <div class="field full"><label>Tanggal *</label><input type="date" name="tanggal" required></div>
               <div class="field"><label>Jenis *</label><select name="jenis" required><option value="tambah">Tambah</option><option value="kurang">Kurang</option></select></div>
               <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
-              
-              <div class="field">
-                <label>Status *</label>
-                <select name="status" required>
-                  <option value="milik_rs">Milik RS</option>
-                  <option value="konsinyasi">Konsinyasi</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Vendor *</label>
-                <select name="vendor_id" required>
-                  <option value="">- Pilih Vendor -</option>
-                  ${optVendor}
-                </select>
-              </div>
-              <div class="field full"><label>No. Batch *</label><input type="text" name="no_batch" required></div>
+              <div class="field"><label>Status (otomatis)</label><input type="text" name="status_txt" readonly style="background:#eee;"></div>
+              <div class="field"><label>Vendor (otomatis)</label><input type="text" name="vendor_txt" readonly style="background:#eee;"></div>
+              <div class="field full"><label>No. Batch</label><input type="text" name="no_batch" placeholder="-"></div>
               <div class="field full"><label>Alasan *</label><input type="text" name="alasan" required></div>
             </div>
             <div style="margin-top:20px; display:flex; gap:10px; justify-content:flex-end;">
@@ -1540,27 +1532,89 @@ async function renderPenyesuaianPanel() {
 
     document.getElementById('pny-tgl').value = todayISO();
 
-    document.getElementById('form-penyesuaian').addEventListener('submit', async (e) => {
+    // ------------------------------------------------------------
+    // Form utama: isi status/vendor dari master + daftar batch dari stok
+    // ------------------------------------------------------------
+    const f = document.getElementById('form-penyesuaian');
+    const inpStatus = document.getElementById('pny-status');
+    const inpVendor = document.getElementById('pny-vendor');
+    const selBatch = document.getElementById('pny-batch');
+    const inpBatchBaru = document.getElementById('pny-batch-baru');
+    const BATCH_BARU = '__baru__';
+
+    function stokBatchTersedia() {
+      return stok.filter(s => s.kode_barang === f.kode_barang.value && s.gudang_id === f.gudang_id.value && s.jumlah > 0);
+    }
+
+    function isiBatch() {
+      const list = stokBatchTersedia();
+      const boleh_baru = f.jenis.value === 'tambah';
+      let html = list.map(s => `<option value="${escapeHtml(batchOf(s))}">${escapeHtml(batchOf(s))} (stok ${angka(s.jumlah)})</option>`).join('');
+      if (boleh_baru) html += `<option value="${BATCH_BARU}">➕ Batch baru / lainnya</option>`;
+      if (!html) html = '<option value="">- Tidak ada stok di gudang ini -</option>';
+      selBatch.innerHTML = html;
+      toggleBatchBaru();
+    }
+
+    function toggleBatchBaru() {
+      const baru = selBatch.value === BATCH_BARU;
+      inpBatchBaru.style.display = baru ? 'block' : 'none';
+      inpBatchBaru.required = baru;
+      if (!baru) inpBatchBaru.value = '';
+    }
+
+    function isiDariMaster() {
+      const b = masterByKode[f.kode_barang.value];
+      inpStatus.value = b ? labelStatus(b.status_kepemilikan) : '';
+      inpVendor.value = b ? (vendorById[b.vendor_id] || '-') : '';
+    }
+
+    f.kode_barang.addEventListener('change', () => { isiDariMaster(); isiBatch(); });
+    f.gudang_id.addEventListener('change', isiBatch);
+    f.jenis.addEventListener('change', isiBatch);
+    selBatch.addEventListener('change', toggleBatchBaru);
+    isiBatch();
+
+    f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('btn-pny'); btn.disabled = true; btn.textContent = 'Menyimpan...';
       const msg = document.getElementById('msg-pny'); msg.className = 'msg';
-      const form = e.target;
+      const fail = (t) => { msg.textContent = '❌ ' + t; msg.className = 'msg show err'; btn.disabled = false; btn.textContent = 'Simpan Penyesuaian'; };
+
+      const b = masterByKode[f.kode_barang.value];
+      if (!b) return fail('Pilih barang terlebih dahulu.');
+
+      const jumlah = Number(f.jumlah.value);
+      const noBatch = (selBatch.value === BATCH_BARU ? inpBatchBaru.value.trim() : selBatch.value) || '-';
+
+      if (f.jenis.value === 'kurang') {
+        const row = stokBatchTersedia().find(s => batchOf(s) === noBatch);
+        if (!row) return fail('Batch tidak ditemukan di gudang ini.');
+        if (jumlah > row.jumlah) return fail(`Jumlah melebihi stok batch ini (tersedia ${row.jumlah}).`);
+      }
 
       try {
         await callRpc('rpc_penyesuaian_langsung', {
-          p_tanggal: form.tanggal.value, p_kode_barang: form.kode_barang.value,
-          p_gudang_id: form.gudang_id.value, p_jenis: form.jenis.value,
-          p_jumlah: Number(form.jumlah.value), p_alasan: form.alasan.value.trim(),
-          p_status: form.status.value, p_vendor_id: form.vendor_id.value || null, p_no_batch: form.no_batch.value
+          p_tanggal: f.tanggal.value,
+          p_kode_barang: b.kode_barang,
+          p_gudang_id: f.gudang_id.value,
+          p_jenis: f.jenis.value,
+          p_jumlah: jumlah,
+          p_alasan: f.alasan.value.trim(),
+          p_status: b.status_kepemilikan || 'milik_rs',
+          p_vendor_id: b.vendor_id || null,
+          p_no_batch: noBatch
         });
         msg.textContent = '✅ Penyesuaian berhasil disimpan.'; msg.className = 'msg show ok';
         setTimeout(() => renderPenyesuaianPanel(), 1000);
       } catch (err) {
-        msg.textContent = '❌ ' + err.message; msg.className = 'msg show err';
-        btn.disabled = false; btn.textContent = 'Simpan Penyesuaian';
+        fail(err.message);
       }
     });
 
+    // ------------------------------------------------------------
+    // Hapus
+    // ------------------------------------------------------------
     document.querySelectorAll('.btn-hapus-pny').forEach(btn => {
       btn.addEventListener('click', async function() {
         if (!confirm('Yakin hapus penyesuaian ini? Stok akan dikembalikan ke posisi semula.')) return;
@@ -1572,40 +1626,45 @@ async function renderPenyesuaianPanel() {
       });
     });
 
+    // ------------------------------------------------------------
+    // Modal edit (status & vendor tetap sesuai transaksi/master, tidak diubah)
+    // ------------------------------------------------------------
     const modal = document.getElementById('modal-edit-pny');
+    const formEdit = document.getElementById('form-edit-pny');
+
     document.querySelectorAll('.btn-edit-pny').forEach(btn => {
       btn.addEventListener('click', function() {
-        const form = document.getElementById('form-edit-pny');
-        form.id.value = this.dataset.id;
-        form.tanggal.value = this.dataset.tgl;
-        form.jenis.value = this.dataset.jenis;
-        form.jumlah.value = this.dataset.jml;
-        form.alasan.value = this.dataset.alasan;
-        form.status.value = this.dataset.status;
-        form.vendor_id.value = this.dataset.vendor;
-        form.no_batch.value = this.dataset.batch;
+        formEdit.id.value = this.dataset.id;
+        formEdit.tanggal.value = this.dataset.tgl;
+        formEdit.jenis.value = this.dataset.jenis;
+        formEdit.jumlah.value = this.dataset.jml;
+        formEdit.alasan.value = this.dataset.alasan;
+        formEdit.no_batch.value = this.dataset.batch;
+        formEdit.status_val.value = this.dataset.status;
+        formEdit.vendor_val.value = this.dataset.vendor;
+        formEdit.status_txt.value = labelStatus(this.dataset.status);
+        formEdit.vendor_txt.value = vendorById[this.dataset.vendor] || '-';
         modal.style.display = 'flex';
       });
     });
 
     document.getElementById('btn-batal-edit-pny').addEventListener('click', () => modal.style.display = 'none');
 
-    document.getElementById('form-edit-pny').addEventListener('submit', async (e) => {
+    formEdit.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('btn-submit-edit-pny'); btn.disabled = true; btn.textContent = 'Menyimpan...';
       const msg = document.getElementById('msg-edit-pny'); msg.className = 'msg';
-      const form = e.target;
 
       try {
         await callRpc('rpc_edit_penyesuaian', {
-          p_transaksi_id: form.id.value,
-          p_tanggal: form.tanggal.value,
-          p_jenis: form.jenis.value,
-          p_jumlah: Number(form.jumlah.value),
-          p_alasan: form.alasan.value.trim(),
-          p_status: form.status.value,
-          p_vendor_id: form.vendor_id.value || null,
-          p_no_batch: form.no_batch.value
+          p_transaksi_id: formEdit.id.value,
+          p_tanggal: formEdit.tanggal.value,
+          p_jenis: formEdit.jenis.value,
+          p_jumlah: Number(formEdit.jumlah.value),
+          p_alasan: formEdit.alasan.value.trim(),
+          p_status: formEdit.status_val.value || 'milik_rs',
+          p_vendor_id: formEdit.vendor_val.value || null,
+          p_no_batch: formEdit.no_batch.value.trim() || '-'
         });
         msg.textContent = '✅ Berhasil diupdate.'; msg.className = 'msg show ok';
         setTimeout(() => { modal.style.display = 'none'; renderPenyesuaianPanel(); }, 1000);
