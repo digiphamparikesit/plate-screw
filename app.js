@@ -1680,11 +1680,21 @@ async function renderPenyesuaianPanel() {
 }
 
 // ============================================================
-// 14. PANEL APPROVAL (Persetujuan Penyesuaian)
+// 14. PANEL APPROVAL (REVISI: tampilkan nama barang, bukan barang_id)
+// Ganti seluruh fungsi renderApprovalPanel lama di app.js
 // ============================================================
 async function renderApprovalPanel() {
   try {
     const pending = await selectView('penyesuaian_request', { eq: { status: 'pending' }, order: { column: 'requested_at', ascending: false } });
+
+    // Master TANPA filter aktif: barang yang sudah diarsipkan tetap harus terbaca namanya
+    const master = await selectView('master_barang');
+    const gudang = await selectView('gudang');
+    const vendor = await selectView('vendor');
+
+    const barangById = Object.fromEntries(master.map(m => [m.id, m]));
+    const gudangById = Object.fromEntries(gudang.map(g => [g.id, g.nama]));
+    const vendorById = Object.fromEntries(vendor.map(v => [v.id, v.nama]));
 
     let html = `<div class="card">
       <h3>Daftar Persetujuan (Approval)</h3>
@@ -1694,16 +1704,28 @@ async function renderApprovalPanel() {
       html += `<div class="empty">Tidak ada permintaan penyesuaian yang menunggu.</div>`;
     } else {
       html += `<div class="table-wrap"><table>
-        <thead><tr><th>Tanggal</th><th>Barang</th><th>Jenis</th><th class="num">Jumlah</th><th>Alasan</th><th>Aksi</th></tr></thead><tbody>`;
-      
+        <thead><tr><th>Tanggal</th><th>Barang</th><th>Gudang</th><th>Status/Vendor</th><th>Batch</th><th>Jenis</th><th class="num">Jumlah</th><th>Alasan</th><th>Aksi</th></tr></thead><tbody>`;
+
       pending.forEach(p => {
+        const brg = barangById[p.barang_id];
+        const isTambah = String(p.jenis).toLowerCase() === 'tambah';
+        // Kolom berikut dipakai bila ada di tabel penyesuaian_request; kalau tidak, tampil "-"
+        const namaGudang = gudangById[p.gudang_id] || '-';
+        const namaVendor = vendorById[p.vendor_id] || '-';
+        const status = p.status_kepemilikan || brg?.status_kepemilikan;
+
         html += `<tr id="row-${p.id}">
           <td>${new Date(p.tanggal).toLocaleDateString('id-ID')}</td>
-          <td>${p.barang_id}</td>
-          <td>${p.jenis.toUpperCase()}</td>
+          <td>${brg
+            ? `<strong>${escapeHtml(brg.nama_barang)}</strong><br><small>${escapeHtml(brg.kode_barang)}</small>`
+            : `<span style="color:var(--danger);">Barang tidak ditemukan</span><br><small>${escapeHtml(p.barang_id)}</small>`}</td>
+          <td>${escapeHtml(namaGudang)}</td>
+          <td>${status === 'konsinyasi' ? '<span class="badge warn">Konsinyasi</span>' : 'Milik RS'}<br><small>${escapeHtml(namaVendor)}</small></td>
+          <td>${escapeHtml(p.no_batch || '-')}</td>
+          <td style="color:${isTambah ? 'var(--success)' : 'var(--danger)'}; font-weight:600;">${escapeHtml(String(p.jenis).toUpperCase())}</td>
           <td class="num">${angka(p.jumlah)}</td>
           <td>${escapeHtml(p.alasan)}</td>
-          <td>
+          <td style="white-space:nowrap;">
             <button class="btn btn-approve" data-id="${p.id}" style="padding:4px 10px;font-size:11px;margin-right:4px;">Setujui</button>
             <button class="btn secondary btn-reject" data-id="${p.id}" style="padding:4px 10px;font-size:11px;background:#fbeae8;color:var(--danger);">Tolak</button>
           </td>
@@ -1716,6 +1738,7 @@ async function renderApprovalPanel() {
 
     document.querySelectorAll('.btn-approve').forEach(btn => {
       btn.addEventListener('click', async function() {
+        if (!confirm('Setujui penyesuaian ini? Stok akan langsung berubah.')) return;
         this.disabled = true; this.textContent = '...';
         try {
           await callRpc('rpc_penyesuaian_approve', { p_request_id: this.dataset.id });
@@ -1726,9 +1749,11 @@ async function renderApprovalPanel() {
 
     document.querySelectorAll('.btn-reject').forEach(btn => {
       btn.addEventListener('click', async function() {
+        const catatan = prompt('Alasan penolakan (opsional):', '');
+        if (catatan === null) return; // dibatalkan
         this.disabled = true; this.textContent = '...';
         try {
-          await callRpc('rpc_penyesuaian_reject', { p_request_id: this.dataset.id, p_catatan: 'Ditolak Admin' });
+          await callRpc('rpc_penyesuaian_reject', { p_request_id: this.dataset.id, p_catatan: catatan.trim() || 'Ditolak Admin' });
           renderApprovalPanel();
         } catch (err) { alert(err.message); this.disabled = false; this.textContent = 'Tolak'; }
       });
