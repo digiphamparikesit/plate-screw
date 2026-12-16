@@ -933,25 +933,31 @@ async function renderMutasiPanel() {
   }
 }
 
-// ============================================================
-// 8. PANEL PENGELUARAN (Search Barang + Info Stok)
+/// ============================================================
+// 8. PANEL PENGELUARAN (REVISI: pilih per BATCH)
+// - Setiap batch/status/vendor tampil sebagai pilihan tersendiri
+// - batch_id & validasi stok mengikuti baris yang dipilih
+// Ganti seluruh fungsi renderKeluarPanel lama di app.js
 // ============================================================
 async function renderKeluarPanel() {
   try {
     const stokIBS = await selectView('v_stok_saat_ini', { order: { column: 'nama_barang' } });
     const gudangUnit = await selectView('gudang', { eq: { tipe: 'unit' } });
     const gudangIBS = gudangUnit.length > 0 ? gudangUnit[0].id : null;
-    
-    // Filter hanya stok yang ada di gudang IBS dan stoknya > 0
-    const stokTersedia = stokIBS.filter(s => s.gudang_id === gudangIBS && s.jumlah > 0);
-    
-    // Simpan ke cache untuk pencarian
-    window.stokIBSCache = stokTersedia;
 
-    // Buat daftar datalist
-    let optStokSearch = stokTersedia.map(s => `
-      <option value="${s.kode_barang} - ${s.nama_barang}">
-    `).join('');
+    // Hanya stok di gudang IBS yang masih ada
+    const stokTersedia = stokIBS.filter(s => s.gudang_id === gudangIBS && s.jumlah > 0);
+
+    // Label unik per baris stok (kode + nama + batch + status + vendor + sisa)
+    const batchOf = s => (s.no_batch && String(s.no_batch).trim()) || '-';
+    const labelOf = s => {
+      const status = s.status_kepemilikan === 'konsinyasi' ? 'Konsinyasi' : 'Milik RS';
+      const vendor = s.vendor ? ` / ${s.vendor}` : '';
+      return `${s.kode_barang} - ${s.nama_barang} | Batch ${batchOf(s)} | ${status}${vendor} | Stok ${s.jumlah}`;
+    };
+    const stokByLabel = new Map(stokTersedia.map(s => [labelOf(s), s]));
+
+    const optStokSearch = stokTersedia.map(s => `<option value="${escapeHtml(labelOf(s))}"></option>`).join('');
 
     const riwayat = await selectView('v_laporan_pemakaian_sp', { order: { column: 'created_at', ascending: false }, limit: 50 });
 
@@ -963,24 +969,21 @@ async function renderKeluarPanel() {
             <div>
               <h4 style="font-size:14px; color:var(--primary); margin-bottom:12px;">Data Barang</h4>
               <div class="field" style="margin-bottom:12px;"><label>Tanggal Pakai *</label><input type="date" name="tanggal" id="keluar-tgl" required></div>
-              
+
               <div class="field" style="margin-bottom:12px;">
-                <label>Cari Barang (IBS) *</label>
-                <input type="text" id="keluar-cari-barang" list="list-barang-ibs" placeholder="Ketik Kode atau Nama Barang..." required autocomplete="off">
-                <datalist id="list-barang-ibs">
-                  ${optStokSearch}
-                </datalist>
-                <input type="hidden" id="keluar-kode-barang">
+                <label>Cari Barang / Batch (IBS) *</label>
+                <input type="text" id="keluar-cari-barang" list="list-barang-ibs" placeholder="Ketik kode, nama, atau batch..." required autocomplete="off">
+                <datalist id="list-barang-ibs">${optStokSearch}</datalist>
               </div>
-              
+
               <div class="field" style="margin-bottom:12px;">
-                <label>Sisa Stok Tersedia</label>
-                <input type="text" id="keluar-info-stok" readonly style="background:#f4f7f6; font-weight:bold; color:var(--primary);">
+                <label>Batch Terpilih</label>
+                <input type="text" id="keluar-info-stok" readonly style="background:#f4f7f6; font-weight:bold; color:var(--primary);" placeholder="Pilih dari daftar pencarian">
               </div>
 
               <div class="field" style="margin-bottom:12px;"><label>Jumlah Dipakai *</label><input type="number" name="jumlah" min="1" required></div>
             </div>
-            
+
             <div>
               <h4 style="font-size:14px; color:var(--primary); margin-bottom:12px;">Data Pasien</h4>
               <div class="field" style="margin-bottom:12px;"><label>Nama Pasien *</label><input type="text" name="nama_pasien" required placeholder="Budi Santoso"></div>
@@ -1008,14 +1011,14 @@ async function renderKeluarPanel() {
             <td>${r.status_kepemilikan === 'konsinyasi' ? '<span class="badge warn">Konsinyasi</span>' : 'Milik RS'}</td>
             <td class="num">${angka(Math.abs(r.jumlah))}</td>
             <td>
-              <button class="btn secondary btn-edit-keluar" data-id="${r.id}" data-tgl="${r.tanggal}" data-jml="${r.jumlah}" data-pasien="${r.nama_pasien}" data-rm="${r.no_rekam_medik}" data-tujuan="${r.tujuan}" style="padding:4px 10px;font-size:11px;margin-right:4px;">Edit</button>
+              <button class="btn secondary btn-edit-keluar" data-id="${r.id}" data-tgl="${r.tanggal}" data-jml="${Math.abs(r.jumlah)}" data-pasien="${escapeHtml(r.nama_pasien)}" data-rm="${escapeHtml(r.no_rekam_medik)}" data-tujuan="${escapeHtml(r.tujuan)}" style="padding:4px 10px;font-size:11px;margin-right:4px;">Edit</button>
               <button class="btn secondary btn-hapus-keluar" data-id="${r.id}" style="padding:4px 10px;font-size:11px;background:#fbeae8;color:var(--danger);">Hapus</button>
             </td>
           </tr>`).join('')}
         </tbody></table></div>
       </div>
 
-      <!-- MODAL EDIT (Sama seperti sebelumnya) -->
+      <!-- MODAL EDIT -->
       <div id="modal-edit-keluar" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center;">
         <div style="background:#fff; padding:24px; border-radius:12px; width:100%; max-width:500px;">
           <h3 style="margin-bottom:16px;">Edit Pengeluaran</h3>
@@ -1039,6 +1042,103 @@ async function renderKeluarPanel() {
     `;
 
     document.getElementById('keluar-tgl').value = todayISO();
+
+    // ==========================================
+    // PILIH BATCH: simpan baris stok yang dipilih
+    // ==========================================
+    const form = document.getElementById('form-keluar');
+    const inputCari = document.getElementById('keluar-cari-barang');
+    const infoStok = document.getElementById('keluar-info-stok');
+    let stokTerpilih = null;
+
+    inputCari.addEventListener('input', function() {
+      stokTerpilih = stokByLabel.get(this.value) || null;
+      if (stokTerpilih) {
+        const s = stokTerpilih;
+        infoStok.value = `Batch ${batchOf(s)} · sisa ${angka(s.jumlah)} ${s.satuan || ''} · ${s.status_kepemilikan === 'konsinyasi' ? 'Konsinyasi' : 'Milik RS'}`;
+        form.jumlah.max = s.jumlah;
+      } else {
+        infoStok.value = '';
+        form.jumlah.removeAttribute('max');
+      }
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-keluar'); btn.disabled = true; btn.textContent = 'Memproses...';
+      const msg = document.getElementById('msg-keluar'); msg.className = 'msg';
+      const fail = (t) => { msg.textContent = '❌ ' + t; msg.className = 'msg show err'; btn.disabled = false; btn.textContent = 'Simpan Pengeluaran'; };
+
+      if (!stokTerpilih) return fail('Harap pilih barang/batch dari daftar pencarian yang muncul.');
+
+      const jumlah = Number(form.jumlah.value);
+      if (jumlah > stokTerpilih.jumlah) {
+        return fail(`Stok batch ${batchOf(stokTerpilih)} tidak cukup. Tersedia: ${stokTerpilih.jumlah}`);
+      }
+
+      try {
+        await callRpc('rpc_pengeluaran', {
+          p_tanggal: form.tanggal.value,
+          p_kode_barang: stokTerpilih.kode_barang,
+          p_batch_id: stokTerpilih.batch_id,
+          p_jumlah: jumlah,
+          p_nama_pasien: form.nama_pasien.value.trim(),
+          p_no_rm: form.no_rm.value.trim(),
+          p_tujuan: form.tujuan.value.trim()
+        });
+        msg.textContent = '✅ Pengeluaran dicatat.'; msg.className = 'msg show ok';
+        setTimeout(() => renderKeluarPanel(), 1000);
+      } catch (err) {
+        fail(err.message);
+      }
+    });
+
+    // Hapus
+    document.querySelectorAll('.btn-hapus-keluar').forEach(btn => {
+      btn.addEventListener('click', async function() {
+        if (!confirm('Batalkan pengeluaran ini? Stok akan kembali ke IBS.')) return;
+        this.disabled = true; this.textContent = '...';
+        try {
+          await callRpc('rpc_hapus_pengeluaran', { p_transaksi_id: this.dataset.id });
+          renderKeluarPanel();
+        } catch (err) { alert(err.message); this.disabled = false; this.textContent = 'Hapus'; }
+      });
+    });
+
+    // Modal edit
+    const modal = document.getElementById('modal-edit-keluar');
+    const formEdit = document.getElementById('form-edit-keluar');
+    document.querySelectorAll('.btn-edit-keluar').forEach(btn => {
+      btn.addEventListener('click', function() {
+        formEdit.id.value = this.dataset.id; formEdit.tanggal.value = this.dataset.tgl; formEdit.jumlah.value = this.dataset.jml;
+        formEdit.nama_pasien.value = this.dataset.pasien; formEdit.no_rm.value = this.dataset.rm; formEdit.tujuan.value = this.dataset.tujuan;
+        modal.style.display = 'flex';
+      });
+    });
+
+    document.getElementById('btn-batal-edit-keluar').addEventListener('click', () => modal.style.display = 'none');
+
+    formEdit.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-submit-edit-keluar'); btn.disabled = true; btn.textContent = 'Menyimpan...';
+      const msg = document.getElementById('msg-edit-keluar'); msg.className = 'msg';
+      try {
+        await callRpc('rpc_edit_pengeluaran', {
+          p_transaksi_id: formEdit.id.value, p_tanggal: formEdit.tanggal.value, p_jumlah: Number(formEdit.jumlah.value),
+          p_nama_pasien: formEdit.nama_pasien.value.trim(), p_no_rm: formEdit.no_rm.value.trim(), p_tujuan: formEdit.tujuan.value.trim()
+        });
+        msg.textContent = '✅ Berhasil diupdate.'; msg.className = 'msg show ok';
+        setTimeout(() => { modal.style.display = 'none'; renderKeluarPanel(); }, 1000);
+      } catch (err) {
+        msg.textContent = '❌ ' + err.message; msg.className = 'msg show err';
+        btn.disabled = false; btn.textContent = 'Simpan Perubahan';
+      }
+    });
+
+  } catch (err) {
+    pageContent.innerHTML = `<div class="card"><div class="msg show err">Gagal: ${err.message}</div></div>`;
+  }
+}
 
     // ==========================================
     // LOGIKA SEARCH & AUTO-FILL STOK IBS
