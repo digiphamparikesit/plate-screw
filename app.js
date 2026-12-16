@@ -933,7 +933,7 @@ async function renderMutasiPanel() {
   }
 }
 
-/// ============================================================
+// ============================================================
 // 8. PANEL PENGELUARAN (REVISI: pilih per BATCH)
 // - Setiap batch/status/vendor tampil sebagai pilihan tersendiri
 // - batch_id & validasi stok mengikuti baris yang dipilih
@@ -1042,6 +1042,103 @@ async function renderKeluarPanel() {
     `;
 
     document.getElementById('keluar-tgl').value = todayISO();
+
+    // ==========================================
+    // PILIH BATCH: simpan baris stok yang dipilih
+    // ==========================================
+    const form = document.getElementById('form-keluar');
+    const inputCari = document.getElementById('keluar-cari-barang');
+    const infoStok = document.getElementById('keluar-info-stok');
+    let stokTerpilih = null;
+
+    inputCari.addEventListener('input', function() {
+      stokTerpilih = stokByLabel.get(this.value) || null;
+      if (stokTerpilih) {
+        const s = stokTerpilih;
+        infoStok.value = `Batch ${batchOf(s)} · sisa ${angka(s.jumlah)} ${s.satuan || ''} · ${s.status_kepemilikan === 'konsinyasi' ? 'Konsinyasi' : 'Milik RS'}`;
+        form.jumlah.max = s.jumlah;
+      } else {
+        infoStok.value = '';
+        form.jumlah.removeAttribute('max');
+      }
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-keluar'); btn.disabled = true; btn.textContent = 'Memproses...';
+      const msg = document.getElementById('msg-keluar'); msg.className = 'msg';
+      const fail = (t) => { msg.textContent = '❌ ' + t; msg.className = 'msg show err'; btn.disabled = false; btn.textContent = 'Simpan Pengeluaran'; };
+
+      if (!stokTerpilih) return fail('Harap pilih barang/batch dari daftar pencarian yang muncul.');
+
+      const jumlah = Number(form.jumlah.value);
+      if (jumlah > stokTerpilih.jumlah) {
+        return fail(`Stok batch ${batchOf(stokTerpilih)} tidak cukup. Tersedia: ${stokTerpilih.jumlah}`);
+      }
+
+      try {
+        await callRpc('rpc_pengeluaran', {
+          p_tanggal: form.tanggal.value,
+          p_kode_barang: stokTerpilih.kode_barang,
+          p_batch_id: stokTerpilih.batch_id,
+          p_jumlah: jumlah,
+          p_nama_pasien: form.nama_pasien.value.trim(),
+          p_no_rm: form.no_rm.value.trim(),
+          p_tujuan: form.tujuan.value.trim()
+        });
+        msg.textContent = '✅ Pengeluaran dicatat.'; msg.className = 'msg show ok';
+        setTimeout(() => renderKeluarPanel(), 1000);
+      } catch (err) {
+        fail(err.message);
+      }
+    });
+
+    // Hapus
+    document.querySelectorAll('.btn-hapus-keluar').forEach(btn => {
+      btn.addEventListener('click', async function() {
+        if (!confirm('Batalkan pengeluaran ini? Stok akan kembali ke IBS.')) return;
+        this.disabled = true; this.textContent = '...';
+        try {
+          await callRpc('rpc_hapus_pengeluaran', { p_transaksi_id: this.dataset.id });
+          renderKeluarPanel();
+        } catch (err) { alert(err.message); this.disabled = false; this.textContent = 'Hapus'; }
+      });
+    });
+
+    // Modal edit
+    const modal = document.getElementById('modal-edit-keluar');
+    const formEdit = document.getElementById('form-edit-keluar');
+    document.querySelectorAll('.btn-edit-keluar').forEach(btn => {
+      btn.addEventListener('click', function() {
+        formEdit.id.value = this.dataset.id; formEdit.tanggal.value = this.dataset.tgl; formEdit.jumlah.value = this.dataset.jml;
+        formEdit.nama_pasien.value = this.dataset.pasien; formEdit.no_rm.value = this.dataset.rm; formEdit.tujuan.value = this.dataset.tujuan;
+        modal.style.display = 'flex';
+      });
+    });
+
+    document.getElementById('btn-batal-edit-keluar').addEventListener('click', () => modal.style.display = 'none');
+
+    formEdit.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-submit-edit-keluar'); btn.disabled = true; btn.textContent = 'Menyimpan...';
+      const msg = document.getElementById('msg-edit-keluar'); msg.className = 'msg';
+      try {
+        await callRpc('rpc_edit_pengeluaran', {
+          p_transaksi_id: formEdit.id.value, p_tanggal: formEdit.tanggal.value, p_jumlah: Number(formEdit.jumlah.value),
+          p_nama_pasien: formEdit.nama_pasien.value.trim(), p_no_rm: formEdit.no_rm.value.trim(), p_tujuan: formEdit.tujuan.value.trim()
+        });
+        msg.textContent = '✅ Berhasil diupdate.'; msg.className = 'msg show ok';
+        setTimeout(() => { modal.style.display = 'none'; renderKeluarPanel(); }, 1000);
+      } catch (err) {
+        msg.textContent = '❌ ' + err.message; msg.className = 'msg show err';
+        btn.disabled = false; btn.textContent = 'Simpan Perubahan';
+      }
+    });
+
+  } catch (err) {
+    pageContent.innerHTML = `<div class="card"><div class="msg show err">Gagal: ${err.message}</div></div>`;
+  }
+}
 
     // ==========================================
     // PILIH BATCH: simpan baris stok yang dipilih
