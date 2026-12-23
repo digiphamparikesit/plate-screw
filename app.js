@@ -695,245 +695,6 @@ async function renderMasukPanel() {
 }
 
 // ============================================================
-// 7. PANEL MUTASI (REVISI: Status & Vendor otomatis dari Master Barang)
-// ============================================================
-async function renderMutasiPanel() {
-  try {
-    const master = await selectView('master_barang', { eq: { aktif: true }, order: { column: 'nama_barang' } });
-    const gudang = await selectView('gudang');
-    const vendor = await selectView('vendor');
-
-    const riwayat = await selectView('v_kartu_stok', { eq: { jenis: 'mutasi' }, order: { column: 'created_at', ascending: false }, limit: 50 });
-
-    let optBarang = master.map(m => `<option value="${m.kode_barang}">${m.kode_barang} - ${m.nama_barang}</option>`).join('');
-    let optGudang = gudang.map(g => `<option value="${g.id}">${g.nama} (${g.tipe})</option>`).join('');
-    let optVendor = vendor.map(v => `<option value="${v.id}">${v.nama}</option>`).join('');
-
-    let gPusat = gudang.find(g => g.tipe === 'pusat')?.id || '';
-    let gUnit = gudang.find(g => g.tipe === 'unit')?.id || '';
-
-    // Lookup master barang berdasarkan kode
-    const masterByKode = Object.fromEntries(master.map(m => [m.kode_barang, m]));
-
-    pageContent.innerHTML = `
-      <div class="card">
-        <h3>Mutasi Barang (Farmasi ke IBS)</h3>
-        <form id="form-mutasi">
-          <div class="field-grid">
-            <div class="field"><label>Tanggal *</label><input type="date" name="tanggal" id="mutasi-tgl" required></div>
-            <div class="field"><label>Pilih Barang *</label><select name="kode_barang" required><option value="">- Pilih -</option>${optBarang}</select></div>
-            <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
-            <div class="field"><label>Dari Gudang *</label><select name="dari_gudang" required>${optGudang}</select></div>
-            <div class="field"><label>Ke Gudang *</label><select name="ke_gudang" required>${optGudang}</select></div>
-            <div class="field">
-              <label>Status (otomatis dari master)</label>
-              <select name="status" disabled style="background:#eee;">
-                <option value="milik_rs">Milik RS</option>
-                <option value="konsinyasi">Konsinyasi</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Vendor (otomatis dari master)</label>
-              <select name="vendor_id" disabled style="background:#eee;">
-                <option value="">- Tanpa Vendor -</option>${optVendor}
-              </select>
-            </div>
-          </div>
-          <button class="btn" type="submit" style="margin-top:16px;" id="btn-mutasi">Proses Mutasi</button>
-          <div class="msg" id="msg-mutasi"></div>
-        </form>
-      </div>
-
-      <div class="card">
-        <h3>Riwayat Mutasi (50 Terakhir)</h3>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Tanggal</th><th>Barang</th><th>Batch</th><th class="num">Jumlah</th><th>Dari</th><th>Ke</th><th>Aksi</th></tr></thead><tbody>
-          ${riwayat.length === 0 ? '<tr><td colspan="7" class="empty">Belum ada riwayat mutasi.</td></tr>' : ''}
-          ${riwayat.map(r => `<tr>
-            <td>${new Date(r.tanggal).toLocaleDateString('id-ID')}</td>
-            <td>${escapeHtml(r.nama_barang)}</td>
-            <td>${escapeHtml(r.no_batch || '-')}</td>
-            <td class="num">${angka(r.qty)}</td>
-            <td>${escapeHtml(r.dari_gudang)}</td>
-            <td>${escapeHtml(r.ke_gudang)}</td>
-            <td>
-              <button class="btn secondary btn-edit-mutasi"
-                data-id="${r.id}" data-kode="${r.kode_barang}" data-tgl="${r.tanggal}"
-                data-jml="${r.qty}" data-dari="${r.dari_gudang_id || ''}" data-ke="${r.ke_gudang_id || ''}"
-                style="padding:4px 10px;font-size:11px;margin-right:4px;">Edit</button>
-              <button class="btn secondary btn-hapus-mutasi" data-id="${r.id}" style="padding:4px 10px;font-size:11px;background:#fbeae8;color:var(--danger);">Hapus</button>
-            </td>
-          </tr>`).join('')}
-        </tbody></table></div>
-      </div>
-
-      <!-- MODAL EDIT MUTASI -->
-      <div id="modal-edit-mutasi" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center;">
-        <div style="background:#fff; padding:24px; border-radius:12px; width:100%; max-width:500px;">
-          <h3 style="margin-bottom:16px;">Edit Transaksi Mutasi</h3>
-          <form id="form-edit-mutasi">
-            <input type="hidden" name="id">
-            <div class="field-grid" style="grid-template-columns: 1fr 1fr;">
-              <div class="field full"><label>Tanggal *</label><input type="date" name="tanggal" required></div>
-              <div class="field full"><label>Barang *</label><select name="kode_barang" required><option value="">- Pilih -</option>${optBarang}</select></div>
-              <div class="field full"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
-              <div class="field"><label>Dari Gudang *</label><select name="dari_gudang" required>${optGudang}</select></div>
-              <div class="field"><label>Ke Gudang *</label><select name="ke_gudang" required>${optGudang}</select></div>
-              <div class="field">
-                <label>Status (otomatis)</label>
-                <select name="status" disabled style="background:#eee;">
-                  <option value="milik_rs">Milik RS</option>
-                  <option value="konsinyasi">Konsinyasi</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Vendor (otomatis)</label>
-                <select name="vendor_id" disabled style="background:#eee;">
-                  <option value="">- Tanpa Vendor -</option>${optVendor}
-                </select>
-              </div>
-            </div>
-            <div style="margin-top:20px; display:flex; gap:10px; justify-content:flex-end;">
-              <button type="button" class="btn secondary" id="btn-batal-edit-mutasi">Batal</button>
-              <button type="submit" class="btn" id="btn-submit-edit-mutasi">Simpan Perubahan</button>
-            </div>
-            <div class="msg" id="msg-edit-mutasi" style="margin-top:10px;"></div>
-          </form>
-        </div>
-      </div>
-    `;
-
-    document.getElementById('mutasi-tgl').value = todayISO();
-    const f = document.getElementById('form-mutasi');
-    if (gPusat) f.dari_gudang.value = gPusat;
-    if (gUnit) f.ke_gudang.value = gUnit;
-
-    // ------------------------------------------------------------
-    // Helper: isi Status & Vendor otomatis dari master barang
-    // ------------------------------------------------------------
-    function isiDariMaster(kode, selStatus, selVendor) {
-      const b = masterByKode[kode];
-      selStatus.value = b?.status_kepemilikan || 'milik_rs';
-      selVendor.value = b?.vendor_id || '';
-    }
-
-    // Form utama: isi otomatis saat barang dipilih
-    f.kode_barang.addEventListener('change', () => {
-      isiDariMaster(f.kode_barang.value, f.status, f.vendor_id);
-    });
-
-    // ------------------------------------------------------------
-    // Submit form utama
-    // ------------------------------------------------------------
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('btn-mutasi'); btn.disabled = true; btn.textContent = 'Memproses...';
-      const msg = document.getElementById('msg-mutasi'); msg.className = 'msg';
-
-      // Status & vendor diambil langsung dari master (field disabled tidak dipakai)
-      const b = masterByKode[f.kode_barang.value];
-      if (!b) {
-        msg.textContent = '❌ Pilih barang terlebih dahulu.'; msg.className = 'msg show err';
-        btn.disabled = false; btn.textContent = 'Proses Mutasi';
-        return;
-      }
-
-      try {
-        await callRpc('rpc_mutasi', {
-          p_tanggal: f.tanggal.value, p_kode_barang: b.kode_barang,
-          p_jumlah: Number(f.jumlah.value), p_dari_gudang: f.dari_gudang.value,
-          p_ke_gudang: f.ke_gudang.value,
-          p_status: b.status_kepemilikan || 'milik_rs',
-          p_vendor_id: b.vendor_id || null,
-          p_no_batch: '-', p_keterangan: null
-        });
-        msg.textContent = '✅ Mutasi berhasil.'; msg.className = 'msg show ok';
-        setTimeout(() => renderMutasiPanel(), 1000);
-      } catch (err) {
-        msg.textContent = '❌ ' + err.message; msg.className = 'msg show err';
-        btn.disabled = false; btn.textContent = 'Proses Mutasi';
-      }
-    });
-
-    // ------------------------------------------------------------
-    // Hapus mutasi
-    // ------------------------------------------------------------
-    document.querySelectorAll('.btn-hapus-mutasi').forEach(btn => {
-      btn.addEventListener('click', async function() {
-        if (!confirm('Yakin hapus mutasi ini? Stok akan dikembalikan ke gudang asal.')) return;
-        this.disabled = true; this.textContent = '...';
-        try {
-          await callRpc('rpc_hapus_mutasi', { p_transaksi_id: this.dataset.id });
-          renderMutasiPanel();
-        } catch (err) { alert(err.message); this.disabled = false; this.textContent = 'Hapus'; }
-      });
-    });
-
-    // ------------------------------------------------------------
-    // Modal edit
-    // ------------------------------------------------------------
-    const modal = document.getElementById('modal-edit-mutasi');
-    const formEdit = document.getElementById('form-edit-mutasi');
-
-    // Isi otomatis saat barang diganti di modal edit
-    formEdit.kode_barang.addEventListener('change', () => {
-      isiDariMaster(formEdit.kode_barang.value, formEdit.status, formEdit.vendor_id);
-    });
-
-    document.querySelectorAll('.btn-edit-mutasi').forEach(btn => {
-      btn.addEventListener('click', function() {
-        formEdit.id.value = this.dataset.id;
-        formEdit.tanggal.value = this.dataset.tgl;
-        formEdit.kode_barang.value = this.dataset.kode;
-        formEdit.jumlah.value = this.dataset.jml;
-        formEdit.dari_gudang.value = this.dataset.dari;
-        formEdit.ke_gudang.value = this.dataset.ke;
-        // Status & vendor mengikuti master barang
-        isiDariMaster(this.dataset.kode, formEdit.status, formEdit.vendor_id);
-        modal.style.display = 'flex';
-      });
-    });
-
-    document.getElementById('btn-batal-edit-mutasi').addEventListener('click', () => modal.style.display = 'none');
-
-    formEdit.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('btn-submit-edit-mutasi'); btn.disabled = true; btn.textContent = 'Menyimpan...';
-      const msg = document.getElementById('msg-edit-mutasi'); msg.className = 'msg';
-      const form = e.target;
-
-      const b = masterByKode[form.kode_barang.value];
-      if (!b) {
-        msg.textContent = '❌ Pilih barang terlebih dahulu.'; msg.className = 'msg show err';
-        btn.disabled = false; btn.textContent = 'Simpan Perubahan';
-        return;
-      }
-
-      try {
-        await callRpc('rpc_edit_mutasi', {
-          p_transaksi_id: form.id.value,
-          p_tanggal: form.tanggal.value,
-          p_kode_barang: b.kode_barang,
-          p_jumlah: Number(form.jumlah.value),
-          p_dari_gudang: form.dari_gudang.value,
-          p_ke_gudang: form.ke_gudang.value,
-          p_status: b.status_kepemilikan || 'milik_rs',
-          p_vendor_id: b.vendor_id || null
-        });
-        msg.textContent = '✅ Berhasil diupdate.'; msg.className = 'msg show ok';
-        setTimeout(() => { modal.style.display = 'none'; renderMutasiPanel(); }, 1000);
-      } catch (err) {
-        msg.textContent = '❌ ' + err.message; msg.className = 'msg show err';
-        btn.disabled = false; btn.textContent = 'Simpan Perubahan';
-      }
-    });
-
-  } catch (err) {
-    pageContent.innerHTML = `<div class="card"><div class="msg show err">Gagal: ${err.message}</div></div>`;
-  }
-}
-
-// ============================================================
 // 8. PANEL PENGELUARAN (REVISI: pilih per BATCH)
 // - Setiap batch/status/vendor tampil sebagai pilihan tersendiri
 // - batch_id & validasi stok mengikuti baris yang dipilih
@@ -1398,274 +1159,6 @@ async function renderKartuStokPanel() {
   }
 }
 
-// ============================================================
-// 13. PANEL PENYESUAIAN STOK (REVISI Opsi B)
-// - Status & Vendor otomatis dari master_barang (read-only)
-// - No. Batch dipilih dari stok yang ada di gudang terpilih
-//   (atau "Batch baru" khusus penyesuaian Tambah)
-// Ganti seluruh fungsi renderPenyesuaianPanel lama di app.js
-// ============================================================
-async function renderPenyesuaianPanel() {
-  try {
-    const gudang = await selectView('gudang');
-    const master = await selectView('master_barang', { eq: { aktif: true }, order: { column: 'nama_barang' } });
-    const vendor = await selectView('vendor', { order: { column: 'nama' } });
-    const stok = await selectView('v_stok_saat_ini');
-    const riwayat = await selectView('v_kartu_stok', { eq: { jenis: 'penyesuaian' }, order: { column: 'created_at', ascending: false }, limit: 50 });
-
-    const masterByKode = Object.fromEntries(master.map(m => [m.kode_barang, m]));
-    const vendorById = Object.fromEntries(vendor.map(v => [v.id, v.nama]));
-    const labelStatus = s => (s === 'konsinyasi' ? 'Konsinyasi' : 'Milik RS');
-    const batchOf = s => (s.no_batch && String(s.no_batch).trim()) || '-';
-
-    const optGudang = gudang.map(g => `<option value="${g.id}">${escapeHtml(g.nama)}</option>`).join('');
-    const optBarang = master.map(m => `<option value="${escapeHtml(m.kode_barang)}">${escapeHtml(m.kode_barang)} - ${escapeHtml(m.nama_barang)}</option>`).join('');
-
-    pageContent.innerHTML = `
-      <div class="card">
-        <h3>Catat Penyesuaian Stok</h3>
-        <div class="sub">Status, vendor, dan batch mengikuti data barang & stok yang ada.</div>
-        <form id="form-penyesuaian">
-          <div class="field-grid">
-            <div class="field"><label>Tanggal *</label><input type="date" name="tanggal" id="pny-tgl" required></div>
-            <div class="field"><label>Pilih Barang *</label><select name="kode_barang" required><option value="">- Pilih -</option>${optBarang}</select></div>
-            <div class="field"><label>Gudang *</label><select name="gudang_id" required>${optGudang}</select></div>
-            <div class="field">
-              <label>Jenis *</label>
-              <select name="jenis" required>
-                <option value="tambah">Tambah (Fisik > Sistem)</option>
-                <option value="kurang">Kurang (Fisik < Sistem / Rusak)</option>
-              </select>
-            </div>
-            <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
-
-            <div class="field"><label>Status Kepemilikan (otomatis)</label><input type="text" id="pny-status" readonly style="background:#eee;" placeholder="-"></div>
-            <div class="field"><label>Vendor (otomatis)</label><input type="text" id="pny-vendor" readonly style="background:#eee;" placeholder="-"></div>
-
-            <div class="field">
-              <label>No. Batch *</label>
-              <select id="pny-batch" required></select>
-              <input type="text" id="pny-batch-baru" placeholder="Ketik no. batch baru" style="display:none; margin-top:6px;">
-            </div>
-
-            <div class="field full"><label>Alasan *</label><input type="text" name="alasan" required placeholder="Contoh: Barang rusak / Selisih opname"></div>
-          </div>
-          <button class="btn" type="submit" style="margin-top:16px;" id="btn-pny">Simpan Penyesuaian</button>
-          <div class="msg" id="msg-pny"></div>
-        </form>
-      </div>
-
-      <div class="card">
-        <h3>Riwayat Penyesuaian (50 Terakhir)</h3>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Tanggal</th><th>Barang</th><th>Gudang</th><th>Batch</th><th>Status/Vendor</th><th>Jenis</th><th class="num">Jumlah</th><th>Aksi</th></tr></thead><tbody>
-          ${riwayat.length === 0 ? '<tr><td colspan="8" class="empty">Belum ada riwayat penyesuaian.</td></tr>' : ''}
-          ${riwayat.map(r => {
-            const isTambah = r.qty > 0;
-            return `<tr>
-              <td>${new Date(r.tanggal).toLocaleDateString('id-ID')}</td>
-              <td>${escapeHtml(r.nama_barang)}</td>
-              <td>${escapeHtml(r.dari_gudang || r.ke_gudang || '-')}</td>
-              <td>${escapeHtml(r.no_batch || '-')}</td>
-              <td>
-                ${r.status_kepemilikan === 'konsinyasi' ? '<span class="badge warn">Konsinyasi</span>' : 'Milik RS'}<br>
-                <small>${escapeHtml(r.vendor || '-')}</small>
-              </td>
-              <td style="color:${isTambah ? 'var(--success)' : 'var(--danger)'}; font-weight:600;">${isTambah ? 'Tambah' : 'Kurang'}</td>
-              <td class="num">${angka(Math.abs(r.qty))}</td>
-              <td>
-                <button class="btn secondary btn-edit-pny"
-                  data-id="${r.id}"
-                  data-tgl="${r.tanggal}"
-                  data-jenis="${isTambah ? 'tambah' : 'kurang'}"
-                  data-jml="${Math.abs(r.qty)}"
-                  data-alasan="${escapeHtml(r.alasan || '')}"
-                  data-status="${r.status_kepemilikan || 'milik_rs'}"
-                  data-vendor="${r.vendor_id || ''}"
-                  data-batch="${escapeHtml(r.no_batch || '-')}"
-                  style="padding:4px 10px;font-size:11px;margin-right:4px;">Edit</button>
-                <button class="btn secondary btn-hapus-pny" data-id="${r.id}" style="padding:4px 10px;font-size:11px;background:#fbeae8;color:var(--danger);">Hapus</button>
-              </td>
-            </tr>`;
-          }).join('')}
-        </tbody></table></div>
-      </div>
-
-      <!-- MODAL EDIT PENYESUAIAN -->
-      <div id="modal-edit-pny" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center;">
-        <div style="background:#fff; padding:24px; border-radius:12px; width:100%; max-width:500px;">
-          <h3 style="margin-bottom:16px;">Edit Penyesuaian</h3>
-          <form id="form-edit-pny">
-            <input type="hidden" name="id">
-            <input type="hidden" name="status_val">
-            <input type="hidden" name="vendor_val">
-            <div class="field-grid" style="grid-template-columns: 1fr 1fr;">
-              <div class="field full"><label>Tanggal *</label><input type="date" name="tanggal" required></div>
-              <div class="field"><label>Jenis *</label><select name="jenis" required><option value="tambah">Tambah</option><option value="kurang">Kurang</option></select></div>
-              <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
-              <div class="field"><label>Status (otomatis)</label><input type="text" name="status_txt" readonly style="background:#eee;"></div>
-              <div class="field"><label>Vendor (otomatis)</label><input type="text" name="vendor_txt" readonly style="background:#eee;"></div>
-              <div class="field full"><label>No. Batch</label><input type="text" name="no_batch" placeholder="-"></div>
-              <div class="field full"><label>Alasan *</label><input type="text" name="alasan" required></div>
-            </div>
-            <div style="margin-top:20px; display:flex; gap:10px; justify-content:flex-end;">
-              <button type="button" class="btn secondary" id="btn-batal-edit-pny">Batal</button>
-              <button type="submit" class="btn" id="btn-submit-edit-pny">Simpan Perubahan</button>
-            </div>
-            <div class="msg" id="msg-edit-pny" style="margin-top:10px;"></div>
-          </form>
-        </div>
-      </div>
-    `;
-
-    document.getElementById('pny-tgl').value = todayISO();
-
-    // ------------------------------------------------------------
-    // Form utama: isi status/vendor dari master + daftar batch dari stok
-    // ------------------------------------------------------------
-    const f = document.getElementById('form-penyesuaian');
-    const inpStatus = document.getElementById('pny-status');
-    const inpVendor = document.getElementById('pny-vendor');
-    const selBatch = document.getElementById('pny-batch');
-    const inpBatchBaru = document.getElementById('pny-batch-baru');
-    const BATCH_BARU = '__baru__';
-
-    function stokBatchTersedia() {
-      return stok.filter(s => s.kode_barang === f.kode_barang.value && s.gudang_id === f.gudang_id.value && s.jumlah > 0);
-    }
-
-    function isiBatch() {
-      const list = stokBatchTersedia();
-      const boleh_baru = f.jenis.value === 'tambah';
-      let html = list.map(s => `<option value="${escapeHtml(batchOf(s))}">${escapeHtml(batchOf(s))} (stok ${angka(s.jumlah)})</option>`).join('');
-      if (boleh_baru) html += `<option value="${BATCH_BARU}">➕ Batch baru / lainnya</option>`;
-      if (!html) html = '<option value="">- Tidak ada stok di gudang ini -</option>';
-      selBatch.innerHTML = html;
-      toggleBatchBaru();
-    }
-
-    function toggleBatchBaru() {
-      const baru = selBatch.value === BATCH_BARU;
-      inpBatchBaru.style.display = baru ? 'block' : 'none';
-      inpBatchBaru.required = baru;
-      if (!baru) inpBatchBaru.value = '';
-    }
-
-    function isiDariMaster() {
-      const b = masterByKode[f.kode_barang.value];
-      inpStatus.value = b ? labelStatus(b.status_kepemilikan) : '';
-      inpVendor.value = b ? (vendorById[b.vendor_id] || '-') : '';
-    }
-
-    f.kode_barang.addEventListener('change', () => { isiDariMaster(); isiBatch(); });
-    f.gudang_id.addEventListener('change', isiBatch);
-    f.jenis.addEventListener('change', isiBatch);
-    selBatch.addEventListener('change', toggleBatchBaru);
-    isiBatch();
-
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('btn-pny'); btn.disabled = true; btn.textContent = 'Menyimpan...';
-      const msg = document.getElementById('msg-pny'); msg.className = 'msg';
-      const fail = (t) => { msg.textContent = '❌ ' + t; msg.className = 'msg show err'; btn.disabled = false; btn.textContent = 'Simpan Penyesuaian'; };
-
-      const b = masterByKode[f.kode_barang.value];
-      if (!b) return fail('Pilih barang terlebih dahulu.');
-
-      const jumlah = Number(f.jumlah.value);
-      const noBatch = (selBatch.value === BATCH_BARU ? inpBatchBaru.value.trim() : selBatch.value) || '-';
-
-      if (f.jenis.value === 'kurang') {
-        const row = stokBatchTersedia().find(s => batchOf(s) === noBatch);
-        if (!row) return fail('Batch tidak ditemukan di gudang ini.');
-        if (jumlah > row.jumlah) return fail(`Jumlah melebihi stok batch ini (tersedia ${row.jumlah}).`);
-      }
-
-      try {
-        await callRpc('rpc_penyesuaian_langsung', {
-          p_tanggal: f.tanggal.value,
-          p_kode_barang: b.kode_barang,
-          p_gudang_id: f.gudang_id.value,
-          p_jenis: f.jenis.value,
-          p_jumlah: jumlah,
-          p_alasan: f.alasan.value.trim(),
-          p_status: b.status_kepemilikan || 'milik_rs',
-          p_vendor_id: b.vendor_id || null,
-          p_no_batch: noBatch
-        });
-        msg.textContent = '✅ Penyesuaian berhasil disimpan.'; msg.className = 'msg show ok';
-        setTimeout(() => renderPenyesuaianPanel(), 1000);
-      } catch (err) {
-        fail(err.message);
-      }
-    });
-
-    // ------------------------------------------------------------
-    // Hapus
-    // ------------------------------------------------------------
-    document.querySelectorAll('.btn-hapus-pny').forEach(btn => {
-      btn.addEventListener('click', async function() {
-        if (!confirm('Yakin hapus penyesuaian ini? Stok akan dikembalikan ke posisi semula.')) return;
-        this.disabled = true; this.textContent = '...';
-        try {
-          await callRpc('rpc_hapus_penyesuaian', { p_transaksi_id: this.dataset.id });
-          renderPenyesuaianPanel();
-        } catch (err) { alert(err.message); this.disabled = false; this.textContent = 'Hapus'; }
-      });
-    });
-
-    // ------------------------------------------------------------
-    // Modal edit (status & vendor tetap sesuai transaksi/master, tidak diubah)
-    // ------------------------------------------------------------
-    const modal = document.getElementById('modal-edit-pny');
-    const formEdit = document.getElementById('form-edit-pny');
-
-    document.querySelectorAll('.btn-edit-pny').forEach(btn => {
-      btn.addEventListener('click', function() {
-        formEdit.id.value = this.dataset.id;
-        formEdit.tanggal.value = this.dataset.tgl;
-        formEdit.jenis.value = this.dataset.jenis;
-        formEdit.jumlah.value = this.dataset.jml;
-        formEdit.alasan.value = this.dataset.alasan;
-        formEdit.no_batch.value = this.dataset.batch;
-        formEdit.status_val.value = this.dataset.status;
-        formEdit.vendor_val.value = this.dataset.vendor;
-        formEdit.status_txt.value = labelStatus(this.dataset.status);
-        formEdit.vendor_txt.value = vendorById[this.dataset.vendor] || '-';
-        modal.style.display = 'flex';
-      });
-    });
-
-    document.getElementById('btn-batal-edit-pny').addEventListener('click', () => modal.style.display = 'none');
-
-    formEdit.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('btn-submit-edit-pny'); btn.disabled = true; btn.textContent = 'Menyimpan...';
-      const msg = document.getElementById('msg-edit-pny'); msg.className = 'msg';
-
-      try {
-        await callRpc('rpc_edit_penyesuaian', {
-          p_transaksi_id: formEdit.id.value,
-          p_tanggal: formEdit.tanggal.value,
-          p_jenis: formEdit.jenis.value,
-          p_jumlah: Number(formEdit.jumlah.value),
-          p_alasan: formEdit.alasan.value.trim(),
-          p_status: formEdit.status_val.value || 'milik_rs',
-          p_vendor_id: formEdit.vendor_val.value || null,
-          p_no_batch: formEdit.no_batch.value.trim() || '-'
-        });
-        msg.textContent = '✅ Berhasil diupdate.'; msg.className = 'msg show ok';
-        setTimeout(() => { modal.style.display = 'none'; renderPenyesuaianPanel(); }, 1000);
-      } catch (err) {
-        msg.textContent = '❌ ' + err.message; msg.className = 'msg show err';
-        btn.disabled = false; btn.textContent = 'Simpan Perubahan';
-      }
-    });
-
-  } catch (err) {
-    pageContent.innerHTML = `<div class="card"><div class="msg show err">Gagal: ${err.message}</div></div>`;
-  }
-}
 
 // ============================================================
 // 14. PANEL APPROVAL (REVISI: tampilkan nama barang, bukan barang_id)
@@ -1844,5 +1337,325 @@ async function renderOpnamePanel() {
 
   } catch (err) {
     pageContent.innerHTML = `<div class="card"><div class="msg show err">Gagal memuat opname: ${err.message}</div></div>`;
+  }
+}
+
+// ============================================================
+// HELPER STOK (dipakai Mutasi & Penyesuaian)
+// ============================================================
+const psBatch = s => (s.no_batch && String(s.no_batch).trim()) || '-';
+const psStatus = s => (s === 'konsinyasi' ? 'Konsinyasi' : 'Milik RS');
+const psLabel = s => `${s.kode_barang} - ${s.nama_barang} | Batch ${psBatch(s)} | ${psStatus(s.status_kepemilikan)}${s.vendor ? ' / ' + s.vendor : ''} | Stok ${s.jumlah}`;
+const psOpt = (value, text) => `<option value="${escapeHtml(value)}">${escapeHtml(text)}</option>`;
+const psModal = (id, judul, isi) => `
+  <div id="${id}" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center;">
+    <div style="background:#fff; padding:24px; border-radius:12px; width:100%; max-width:500px; max-height:90vh; overflow-y:auto;">
+      <h3 style="margin-bottom:16px;">${judul}</h3>${isi}
+    </div>
+  </div>`;
+const psTombol = (id) => `
+  <div style="margin-top:20px; display:flex; gap:10px; justify-content:flex-end;">
+    <button type="button" class="btn secondary" id="btn-batal-${id}">Batal</button>
+    <button type="submit" class="btn" id="btn-submit-${id}">Simpan Perubahan</button>
+  </div>
+  <div class="msg" id="msg-${id}"></div>`;
+
+// Jalankan aksi simpan dengan status tombol & pesan
+async function psSimpan(btn, msg, sukses, aksi, lanjut) {
+  const teks = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Memproses...'; msg.className = 'msg';
+  try {
+    await aksi();
+    msg.textContent = '✅ ' + sukses; msg.className = 'msg show ok';
+    setTimeout(lanjut, 1000);
+  } catch (err) {
+    msg.textContent = '❌ ' + err.message; msg.className = 'msg show err';
+    btn.disabled = false; btn.textContent = teks;
+  }
+}
+
+function psPasangHapus(selector, rpc, tanya, lanjut) {
+  document.querySelectorAll(selector).forEach(btn => btn.addEventListener('click', async function() {
+    if (!confirm(tanya)) return;
+    this.disabled = true; this.textContent = '...';
+    try { await callRpc(rpc, { p_transaksi_id: this.dataset.id }); lanjut(); }
+    catch (err) { alert(err.message); this.disabled = false; this.textContent = 'Hapus'; }
+  }));
+}
+
+const psAksi = (kelas, id) => `
+  <button class="btn secondary btn-edit-${kelas}" data-id="${id}" style="padding:4px 10px;font-size:11px;margin-right:4px;">Edit</button>
+  <button class="btn secondary btn-hapus-${kelas}" data-id="${id}" style="padding:4px 10px;font-size:11px;background:#fbeae8;color:var(--danger);">Hapus</button>`;
+
+// ============================================================
+// 7. PANEL MUTASI (status, vendor & batch mengikuti STOK yang dipilih)
+// ============================================================
+async function renderMutasiPanel() {
+  try {
+    const gudang = await selectView('gudang');
+    const vendor = await selectView('vendor');
+    const stok = await selectView('v_stok_saat_ini', { order: { column: 'nama_barang' } });
+    const riwayat = await selectView('v_kartu_stok', { eq: { jenis: 'mutasi' }, order: { column: 'created_at', ascending: false }, limit: 50 });
+    const vendorId = Object.fromEntries(vendor.map(v => [v.nama, v.id]));
+    const vendorNama = Object.fromEntries(vendor.map(v => [v.id, v.nama]));
+    const optGudang = gudang.map(g => psOpt(g.id, `${g.nama} (${g.tipe})`)).join('');
+
+    pageContent.innerHTML = `
+      <div class="card">
+        <h3>Mutasi Barang</h3>
+        <div class="sub">Pilih gudang asal, lalu pilih stok. Status, vendor, dan batch mengikuti stok tersebut.</div>
+        <form id="form-mutasi">
+          <div class="field-grid">
+            <div class="field"><label>Tanggal *</label><input type="date" name="tanggal" required></div>
+            <div class="field"><label>Dari Gudang *</label><select name="dari_gudang" required>${optGudang}</select></div>
+            <div class="field"><label>Ke Gudang *</label><select name="ke_gudang" required>${optGudang}</select></div>
+            <div class="field full"><label>Cari Stok (kode / nama) *</label>
+              <input type="text" id="mutasi-cari" list="mutasi-list" required autocomplete="off">
+              <datalist id="mutasi-list"></datalist></div>
+            <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
+          </div>
+          <button class="btn" type="submit" style="margin-top:16px;" id="btn-mutasi">Proses Mutasi</button>
+          <div class="msg" id="msg-mutasi"></div>
+        </form>
+      </div>
+      <div class="card">
+        <h3>Riwayat Mutasi (50 Terakhir)</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Tanggal</th><th>Barang</th><th>Batch</th><th>Status</th><th class="num">Jumlah</th><th>Dari</th><th>Ke</th><th>Aksi</th></tr></thead><tbody>
+          ${riwayat.length === 0 ? '<tr><td colspan="8" class="empty">Belum ada riwayat mutasi.</td></tr>' : ''}
+          ${riwayat.map(r => `<tr>
+            <td>${new Date(r.tanggal).toLocaleDateString('id-ID')}</td>
+            <td>${escapeHtml(r.nama_barang)}</td>
+            <td>${escapeHtml(r.no_batch || '-')}</td>
+            <td>${psStatus(r.status_kepemilikan)}</td>
+            <td class="num">${angka(r.qty)}</td>
+            <td>${escapeHtml(r.dari_gudang)}</td>
+            <td>${escapeHtml(r.ke_gudang)}</td>
+            <td>${psAksi('mutasi', r.id)}</td>
+          </tr>`).join('')}
+        </tbody></table></div>
+      </div>
+      ${psModal('modal-edit-mutasi', 'Edit Mutasi', `
+        <form id="form-edit-mutasi">
+          <div class="sub" id="edit-mutasi-info"></div>
+          <div class="field-grid" style="grid-template-columns:1fr 1fr;">
+            <div class="field"><label>Tanggal *</label><input type="date" name="tanggal" required></div>
+            <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
+            <div class="field"><label>Dari Gudang *</label><select name="dari_gudang" required>${optGudang}</select></div>
+            <div class="field"><label>Ke Gudang *</label><select name="ke_gudang" required>${optGudang}</select></div>
+          </div>${psTombol('edit-mutasi')}
+        </form>`)}`;
+
+    const f = document.getElementById('form-mutasi');
+    const cari = document.getElementById('mutasi-cari');
+    f.tanggal.value = todayISO();
+    const unit = gudang.find(g => g.tipe === 'unit')?.id;
+    const pusat = gudang.find(g => g.tipe === 'pusat')?.id;
+    if (pusat) f.dari_gudang.value = pusat;
+    if (unit) f.ke_gudang.value = unit;
+
+    let pilihan = new Map();
+    const isiStok = () => {
+      pilihan = new Map(stok.filter(s => s.gudang_id === f.dari_gudang.value).map(s => [psLabel(s), s]));
+      document.getElementById('mutasi-list').innerHTML = [...pilihan.keys()].map(l => `<option value="${escapeHtml(l)}"></option>`).join('');
+      cari.value = '';
+      cari.placeholder = pilihan.size ? 'Ketik kode atau nama...' : 'Tidak ada stok di gudang asal';
+    };
+    f.dari_gudang.addEventListener('change', isiStok);
+    isiStok();
+
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      psSimpan(document.getElementById('btn-mutasi'), document.getElementById('msg-mutasi'), 'Mutasi berhasil.', async () => {
+        const s = pilihan.get(cari.value);
+        if (!s) throw new Error('Pilih stok dari daftar pencarian.');
+        if (f.dari_gudang.value === f.ke_gudang.value) throw new Error('Gudang asal dan tujuan tidak boleh sama.');
+        if (Number(f.jumlah.value) > s.jumlah) throw new Error(`Stok tidak cukup. Tersedia: ${s.jumlah}`);
+        await callRpc('rpc_mutasi', {
+          p_tanggal: f.tanggal.value, p_kode_barang: s.kode_barang, p_jumlah: Number(f.jumlah.value),
+          p_dari_gudang: f.dari_gudang.value, p_ke_gudang: f.ke_gudang.value,
+          p_status: s.status_kepemilikan, p_vendor_id: vendorId[s.vendor] || null,
+          p_no_batch: psBatch(s), p_keterangan: null
+        });
+      }, renderMutasiPanel);
+    });
+
+    psPasangHapus('.btn-hapus-mutasi', 'rpc_hapus_mutasi', 'Yakin hapus mutasi ini? Stok akan dikembalikan ke gudang asal.', renderMutasiPanel);
+
+    // Edit: barang, status & vendor diambil dari transaksi asli (tidak diubah)
+    const modal = document.getElementById('modal-edit-mutasi');
+    const fe = document.getElementById('form-edit-mutasi');
+    let asli = null;
+    document.querySelectorAll('.btn-edit-mutasi').forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        const [t] = await selectView('transaksi', { eq: { id: btn.dataset.id } });
+        if (!t) throw new Error('Transaksi tidak ditemukan.');
+        const [b] = await selectView('master_barang', { eq: { id: t.barang_id } });
+        if (!b) throw new Error('Barang tidak ditemukan.');
+        asli = { ...t, kode_barang: b.kode_barang };
+        fe.tanggal.value = t.tanggal; fe.jumlah.value = t.qty;
+        fe.dari_gudang.value = t.dari_gudang_id; fe.ke_gudang.value = t.ke_gudang_id;
+        document.getElementById('edit-mutasi-info').textContent =
+          `${b.kode_barang} - ${b.nama_barang} · ${psStatus(t.status_kepemilikan)}${vendorNama[t.vendor_id] ? ' / ' + vendorNama[t.vendor_id] : ''}. Untuk ganti barang, hapus lalu buat baru.`;
+        modal.style.display = 'flex';
+      } catch (err) { alert(err.message); }
+    }));
+    document.getElementById('btn-batal-edit-mutasi').addEventListener('click', () => modal.style.display = 'none');
+    fe.addEventListener('submit', (e) => {
+      e.preventDefault();
+      psSimpan(document.getElementById('btn-submit-edit-mutasi'), document.getElementById('msg-edit-mutasi'), 'Berhasil diupdate.', () => {
+        if (fe.dari_gudang.value === fe.ke_gudang.value) throw new Error('Gudang asal dan tujuan tidak boleh sama.');
+        return callRpc('rpc_edit_mutasi', {
+          p_transaksi_id: asli.id, p_tanggal: fe.tanggal.value, p_kode_barang: asli.kode_barang,
+          p_jumlah: Number(fe.jumlah.value), p_dari_gudang: fe.dari_gudang.value, p_ke_gudang: fe.ke_gudang.value,
+          p_status: asli.status_kepemilikan, p_vendor_id: asli.vendor_id
+        });
+      }, renderMutasiPanel);
+    });
+  } catch (err) {
+    pageContent.innerHTML = `<div class="card"><div class="msg show err">Gagal: ${err.message}</div></div>`;
+  }
+}
+
+// ============================================================
+// 13. PANEL PENYESUAIAN (status & vendor mengikuti STOK; stok baru dipilih manual)
+// ============================================================
+async function renderPenyesuaianPanel() {
+  try {
+    const gudang = await selectView('gudang');
+    const master = await selectView('master_barang', { eq: { aktif: true }, order: { column: 'nama_barang' } });
+    const vendor = await selectView('vendor', { order: { column: 'nama' } });
+    const stok = await selectView('v_stok_saat_ini');
+    const riwayat = await selectView('v_kartu_stok', { eq: { jenis: 'penyesuaian' }, order: { column: 'created_at', ascending: false }, limit: 50 });
+    const byKode = Object.fromEntries(master.map(m => [m.kode_barang, m]));
+    const vendorId = Object.fromEntries(vendor.map(v => [v.nama, v.id]));
+    const vendorNama = Object.fromEntries(vendor.map(v => [v.id, v.nama]));
+    const optJenis = '<option value="tambah">Tambah (Fisik > Sistem)</option><option value="kurang">Kurang (Fisik < Sistem / Rusak)</option>';
+
+    pageContent.innerHTML = `
+      <div class="card">
+        <h3>Catat Penyesuaian Stok</h3>
+        <div class="sub">Pilih stok yang disesuaikan. Untuk stok yang belum ada, pilih "Stok baru".</div>
+        <form id="form-pny">
+          <div class="field-grid">
+            <div class="field"><label>Tanggal *</label><input type="date" name="tanggal" required></div>
+            <div class="field"><label>Barang *</label><select name="kode_barang" required><option value="">- Pilih -</option>${master.map(m => psOpt(m.kode_barang, `${m.kode_barang} - ${m.nama_barang}`)).join('')}</select></div>
+            <div class="field"><label>Gudang *</label><select name="gudang_id" required>${gudang.map(g => psOpt(g.id, g.nama)).join('')}</select></div>
+            <div class="field"><label>Jenis *</label><select name="jenis" required>${optJenis}</select></div>
+            <div class="field full"><label>Stok *</label><select name="stok" required></select></div>
+            <div class="field stok-baru"><label>Status *</label><select name="status"><option value="milik_rs">Milik RS</option><option value="konsinyasi">Konsinyasi</option></select></div>
+            <div class="field stok-baru"><label>Vendor</label><select name="vendor_id"><option value="">- Tanpa Vendor -</option>${vendor.map(v => psOpt(v.id, v.nama)).join('')}</select></div>
+            <div class="field stok-baru"><label>No. Batch</label><input type="text" name="no_batch" placeholder="-"></div>
+            <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
+            <div class="field full"><label>Alasan *</label><input type="text" name="alasan" required placeholder="Barang rusak / Selisih opname"></div>
+          </div>
+          <button class="btn" type="submit" style="margin-top:16px;" id="btn-pny">Simpan Penyesuaian</button>
+          <div class="msg" id="msg-pny"></div>
+        </form>
+      </div>
+      <div class="card">
+        <h3>Riwayat Penyesuaian (50 Terakhir)</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Tanggal</th><th>Barang</th><th>Gudang</th><th>Batch</th><th>Status/Vendor</th><th>Jenis</th><th class="num">Jumlah</th><th>Aksi</th></tr></thead><tbody>
+          ${riwayat.length === 0 ? '<tr><td colspan="8" class="empty">Belum ada riwayat penyesuaian.</td></tr>' : ''}
+          ${riwayat.map(r => `<tr>
+            <td>${new Date(r.tanggal).toLocaleDateString('id-ID')}</td>
+            <td>${escapeHtml(r.nama_barang)}</td>
+            <td>${escapeHtml(r.dari_gudang || r.ke_gudang || '-')}</td>
+            <td>${escapeHtml(r.no_batch || '-')}</td>
+            <td>${psStatus(r.status_kepemilikan)}<br><small>${escapeHtml(r.vendor || '-')}</small></td>
+            <td style="color:${r.qty > 0 ? 'var(--success)' : 'var(--danger)'}; font-weight:600;">${r.qty > 0 ? 'Tambah' : 'Kurang'}</td>
+            <td class="num">${angka(Math.abs(r.qty))}</td>
+            <td>${psAksi('pny', r.id)}</td>
+          </tr>`).join('')}
+        </tbody></table></div>
+      </div>
+      ${psModal('modal-edit-pny', 'Edit Penyesuaian', `
+        <form id="form-edit-pny">
+          <div class="sub" id="edit-pny-info"></div>
+          <div class="field-grid" style="grid-template-columns:1fr 1fr;">
+            <div class="field full"><label>Tanggal *</label><input type="date" name="tanggal" required></div>
+            <div class="field"><label>Jenis *</label><select name="jenis" required>${optJenis}</select></div>
+            <div class="field"><label>Jumlah *</label><input type="number" name="jumlah" min="1" required></div>
+            <div class="field full"><label>No. Batch</label><input type="text" name="no_batch"></div>
+            <div class="field full"><label>Alasan *</label><input type="text" name="alasan" required></div>
+          </div>${psTombol('edit-pny')}
+        </form>`)}`;
+
+    const f = document.getElementById('form-pny');
+    f.tanggal.value = todayISO();
+    const unit = gudang.find(g => g.tipe === 'unit')?.id;
+    if (unit) f.gudang_id.value = unit;
+
+    let daftar = [];
+    const aturBaru = () => {
+      const baru = f.elements.stok.value === 'baru';
+      f.querySelectorAll('.stok-baru').forEach(el => el.style.display = baru ? '' : 'none');
+      f.vendor_id.disabled = f.status.value === 'milik_rs';
+      if (f.vendor_id.disabled) f.vendor_id.value = '';
+    };
+    const isiStok = () => {
+      daftar = stok.filter(s => s.kode_barang === f.kode_barang.value && s.gudang_id === f.gudang_id.value);
+      let html = daftar.map((s, i) => psOpt(i, `Batch ${psBatch(s)} · ${psStatus(s.status_kepemilikan)}${s.vendor ? ' / ' + s.vendor : ''} · stok ${s.jumlah}`)).join('');
+      if (f.jenis.value === 'tambah') html += '<option value="baru">➕ Stok baru</option>';
+      f.elements.stok.innerHTML = html || '<option value="">- Tidak ada stok di gudang ini -</option>';
+      aturBaru();
+    };
+    f.kode_barang.addEventListener('change', () => {
+      const b = byKode[f.kode_barang.value];
+      f.status.value = b?.status_kepemilikan || 'milik_rs';
+      f.vendor_id.value = b?.vendor_id || '';
+      isiStok();
+    });
+    f.gudang_id.addEventListener('change', isiStok);
+    f.jenis.addEventListener('change', isiStok);
+    f.elements.stok.addEventListener('change', aturBaru);
+    f.status.addEventListener('change', aturBaru);
+    isiStok();
+
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      psSimpan(document.getElementById('btn-pny'), document.getElementById('msg-pny'), 'Penyesuaian disimpan.', async () => {
+        const pilih = f.elements.stok.value;
+        const s = pilih === 'baru' ? null : daftar[pilih];
+        if (pilih === '') throw new Error('Tidak ada stok yang bisa dikurangi.');
+        const jumlah = Number(f.jumlah.value);
+        if (f.jenis.value === 'kurang' && jumlah > s.jumlah) throw new Error(`Jumlah melebihi stok (tersedia ${s.jumlah}).`);
+        await callRpc('rpc_penyesuaian_langsung', {
+          p_tanggal: f.tanggal.value, p_kode_barang: f.kode_barang.value, p_gudang_id: f.gudang_id.value,
+          p_jenis: f.jenis.value, p_jumlah: jumlah, p_alasan: f.alasan.value.trim(),
+          p_status: s ? s.status_kepemilikan : f.status.value,
+          p_vendor_id: s ? (vendorId[s.vendor] || null) : (f.vendor_id.value || null),
+          p_no_batch: s ? psBatch(s) : (f.no_batch.value.trim() || '-')
+        });
+      }, renderPenyesuaianPanel);
+    });
+
+    psPasangHapus('.btn-hapus-pny', 'rpc_hapus_penyesuaian', 'Yakin hapus penyesuaian ini? Stok akan dikembalikan ke posisi semula.', renderPenyesuaianPanel);
+
+    const modal = document.getElementById('modal-edit-pny');
+    const fe = document.getElementById('form-edit-pny');
+    let asli = null;
+    document.querySelectorAll('.btn-edit-pny').forEach(btn => btn.addEventListener('click', () => {
+      asli = riwayat.find(r => String(r.id) === btn.dataset.id);
+      fe.tanggal.value = asli.tanggal; fe.jenis.value = asli.qty > 0 ? 'tambah' : 'kurang';
+      fe.jumlah.value = Math.abs(asli.qty); fe.no_batch.value = asli.no_batch || '-'; fe.alasan.value = asli.alasan || '';
+      document.getElementById('edit-pny-info').textContent =
+        `${asli.nama_barang} · ${psStatus(asli.status_kepemilikan)}${vendorNama[asli.vendor_id] ? ' / ' + vendorNama[asli.vendor_id] : ''}`;
+      modal.style.display = 'flex';
+    }));
+    document.getElementById('btn-batal-edit-pny').addEventListener('click', () => modal.style.display = 'none');
+    fe.addEventListener('submit', (e) => {
+      e.preventDefault();
+      psSimpan(document.getElementById('btn-submit-edit-pny'), document.getElementById('msg-edit-pny'), 'Berhasil diupdate.', () =>
+        callRpc('rpc_edit_penyesuaian', {
+          p_transaksi_id: asli.id, p_tanggal: fe.tanggal.value, p_jenis: fe.jenis.value,
+          p_jumlah: Number(fe.jumlah.value), p_alasan: fe.alasan.value.trim(),
+          p_status: asli.status_kepemilikan || 'milik_rs', p_vendor_id: asli.vendor_id || null,
+          p_no_batch: fe.no_batch.value.trim() || '-'
+        }), renderPenyesuaianPanel);
+    });
+  } catch (err) {
+    pageContent.innerHTML = `<div class="card"><div class="msg show err">Gagal: ${err.message}</div></div>`;
   }
 }
